@@ -1,0 +1,344 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>بحث البلاغ وإرسال واتساب</title>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+
+<style>
+*{box-sizing:border-box}
+body{font-family:Tahoma,Arial,sans-serif;background:#f4f6f8;padding:15px;margin:0}
+.box{background:white;max-width:650px;margin:auto;padding:18px;border-radius:14px;box-shadow:0 0 10px #ccc}
+h2{text-align:center;color:#0b8457;margin-top:0}
+label{font-weight:bold;margin-top:14px;display:block;color:#333}
+input,textarea,button{width:100%;padding:12px;margin-top:8px;font-size:16px;border-radius:8px;border:1px solid #ccc;outline:none}
+input:focus,textarea:focus{border-color:#0b8457}
+button{background:#0b8457;color:white;border:0;font-weight:bold;cursor:pointer;transition:.2s}
+button:hover{background:#096c45}
+button:active{transform:scale(.98)}
+
+.searchRow{display:flex;gap:8px}
+.searchRow input{width:70%}
+.searchRow button{width:30%}
+
+.result{background:#eefaf3;padding:12px;margin-top:15px;border-radius:10px;border:1px solid #b7e4c7}
+.hidden{display:none}
+
+/* معاينة الصورة */
+#imgPreview{margin-top:10px;text-align:center;padding:10px;background:#f9f9f9;border-radius:10px}
+#imgPreview img{max-width:100%;max-height:250px;border-radius:10px;border:2px solid #ccc}
+.removeImgBtn{background:#c0392b;margin-top:8px}
+.removeImgBtn:hover{background:#a93226}
+
+/* أزرار الإرسال */
+.shareBtn{background:#25D366;margin-top:10px}
+.shareBtn:hover{background:#1da851}
+.downloadBtn{background:#2980b9;margin-top:8px}
+.downloadBtn:hover{background:#1f6690}
+.copyBtn{background:#8e44ad;margin-top:8px}
+.copyBtn:hover{background:#71368a}
+
+/* صفحة المعاينة للنسخ/لصق */
+#previewPage{background:#fff;padding:20px;border-radius:10px;margin-top:15px;border:2px solid #0b8457}
+#previewPage h3{margin-top:0;color:#0b8457;text-align:center}
+#previewPage .msgBox{background:#dcf8c6;padding:12px;border-radius:10px;margin:10px 0;font-size:15px;line-height:1.8;white-space:pre-wrap;direction:rtl}
+#previewPage img{max-width:100%;border-radius:10px;display:block;margin:10px auto}
+
+.statusMsg{padding:10px;border-radius:8px;margin-top:10px;text-align:center;font-weight:bold;display:none}
+.statusMsg.ok{background:#d4edda;color:#155724}
+.statusMsg.err{background:#f8d7da;color:#721c24}
+</style>
+</head>
+
+<body>
+
+<div class="box">
+  <h2>بحث البلاغ وإرسال واتساب</h2>
+
+  <label>إرفاق جدول Excel</label>
+  <input type="file" id="fileInput" accept=".xlsx,.xls">
+
+  <div id="formBox" class="hidden">
+
+    <label>رقم البلاغ</label>
+    <div class="searchRow">
+      <input type="text" id="reportNo" placeholder="اكتب رقم البلاغ">
+      <button onclick="searchReport()">بحث</button>
+    </div>
+
+    <div id="resultBox" class="result hidden">
+      <label>الوصف</label>
+      <textarea id="descBox" rows="4" readonly></textarea>
+
+      <label>الملاحظة</label>
+      <textarea id="noteBox" rows="4" placeholder="اكتب الملاحظة هنا"></textarea>
+
+      <!-- زر إرفاق صورة -->
+      <label>إرفاق صورة</label>
+      <input type="file" id="imgInput" accept="image/*">
+      <div id="imgPreview" class="hidden">
+        <img id="previewImg" src="" alt="معاينة الصورة">
+        <button class="removeImgBtn" onclick="removeImage()">حذف الصورة</button>
+      </div>
+
+      <!-- أزرار الإرسال -->
+      <button onclick="sendWhatsApp()">📱 إرسال واتساب (رابط)</button>
+      <button class="shareBtn" onclick="shareNative()">🚀 مشاركة مباشرة (جوال)</button>
+      <button class="copyBtn" onclick="copyMessage()">📋 نسخ النص</button>
+      <button class="downloadBtn" onclick="downloadImage()">💾 تحميل الصورة</button>
+
+      <div id="statusMsg" class="statusMsg"></div>
+
+      <!-- صفحة المعاينة -->
+      <div id="previewPage" class="hidden">
+        <h3>👇 انسخ من هنا والصق في واتساب</h3>
+        <div class="msgBox" id="previewMsg"></div>
+        <img id="previewPageImg" src="" alt="">
+      </div>
+    </div>
+
+  </div>
+</div>
+
+<script>
+let tableData = [];
+let selectedRow = null;
+let attachedImage = null;
+let attachedFile = null;
+
+const fileInput = document.getElementById("fileInput");
+const formBox = document.getElementById("formBox");
+const resultBox = document.getElementById("resultBox");
+const imgInput = document.getElementById("imgInput");
+const imgPreview = document.getElementById("imgPreview");
+const previewImg = document.getElementById("previewImg");
+const statusMsg = document.getElementById("statusMsg");
+const previewPage = document.getElementById("previewPage");
+const previewMsg = document.getElementById("previewMsg");
+const previewPageImg = document.getElementById("previewPageImg");
+
+// ========== تحميل Excel ==========
+fileInput.addEventListener("change", function(e){
+  const file = e.target.files[0];
+  if(!file){ alert("اختر ملف Excel"); return; }
+
+  const reader = new FileReader();
+  reader.onload = function(event){
+    const data = new Uint8Array(event.target.result);
+    const workbook = XLSX.read(data, {type:"array"});
+    const sheetName = workbook.SheetNames[0];
+    const sheet = workbook.Sheets[sheetName];
+    tableData = XLSX.utils.sheet_to_json(sheet, {defval:""});
+
+    if(tableData.length === 0){ alert("الجدول فارغ"); return; }
+
+    formBox.classList.remove("hidden");
+    showStatus("تم تحميل الجدول بنجاح ✅", "ok");
+  };
+  reader.readAsArrayBuffer(file);
+});
+
+// ========== إرفاق صورة ==========
+imgInput.addEventListener("change", function(e){
+  const file = e.target.files[0];
+  if(!file) return;
+  attachedFile = file;
+
+  const reader = new FileReader();
+  reader.onload = function(evt){
+    attachedImage = evt.target.result;
+    previewImg.src = attachedImage;
+    imgPreview.classList.remove("hidden");
+  };
+  reader.readAsDataURL(file);
+});
+
+function removeImage(){
+  attachedImage = null;
+  attachedFile = null;
+  imgInput.value = "";
+  previewImg.src = "";
+  imgPreview.classList.add("hidden");
+}
+
+// ========== دوال مساعدة ==========
+function normalizeText(value){ return String(value || "").trim(); }
+
+function getValue(row, columnName){
+  for(let key in row){ if(String(key).trim() === columnName) return row[key]; }
+  return "";
+}
+
+function cleanMobile(mobile){
+  mobile = String(mobile || "").replace(/\D/g, "");
+  if(mobile.startsWith("966")) return mobile;
+  if(mobile.startsWith("05")) return "966" + mobile.substring(1);
+  if(mobile.startsWith("5") && mobile.length === 9) return "966" + mobile;
+  return mobile;
+}
+
+function showStatus(msg, type){
+  statusMsg.textContent = msg;
+  statusMsg.className = "statusMsg " + type;
+  statusMsg.style.display = "block";
+  setTimeout(() => statusMsg.style.display = "none", 4000);
+}
+
+function buildMessage(){
+  if(!selectedRow) return "";
+  const reportNo = getValue(selectedRow, "رقم البلاغ");
+  const desc = getValue(selectedRow, "الوصف");
+  const note = document.getElementById("noteBox").value || "";
+  return `السلام عليكم ورحمة الله وبركاته
+
+لديكم بلاغ رقم: ${reportNo}
+
+الوصف:
+${desc}
+
+الملاحظة:
+${note}`;
+}
+
+// ========== بحث البلاغ ==========
+function searchReport(){
+  const reportNo = normalizeText(document.getElementById("reportNo").value);
+  if(!reportNo){ alert("اكتب رقم البلاغ"); return; }
+
+  selectedRow = tableData.find(row => normalizeText(getValue(row, "رقم البلاغ")) === reportNo);
+
+  if(!selectedRow){
+    alert("لم يتم العثور على رقم البلاغ");
+    resultBox.classList.add("hidden");
+    previewPage.classList.add("hidden");
+    return;
+  }
+
+  document.getElementById("descBox").value = getValue(selectedRow, "الوصف");
+  document.getElementById("noteBox").value = getValue(selectedRow, "الملاحظات");
+  resultBox.classList.remove("hidden");
+  previewPage.classList.add("hidden");
+}
+
+// ========== 1. إرسال واتساب (الرابط القديم) ==========
+function sendWhatsApp(){
+  if(!selectedRow){ alert("ابحث عن البلاغ أولاً"); return; }
+  const mobile = cleanMobile(getValue(selectedRow, "رقم الجوال"));
+  if(!mobile){ alert("لا يوجد رقم جوال"); return; }
+
+  const message = buildMessage();
+  const url = "https://wa.me/" + mobile + "?text=" + encodeURIComponent(message);
+  window.open(url, "_blank");
+
+  // إذا فيه صورة، نفتحها في تبويب ثاني
+  if(attachedImage){
+    setTimeout(function(){
+      const imgWin = window.open("", "_blank");
+      imgWin.document.write(`
+        <!DOCTYPE html><html dir="rtl"><head><meta charset="UTF-8"><title>صورة البلاغ</title></head>
+        <body style="margin:0;display:flex;justify-content:center;align-items:center;height:100vh;background:#222;">
+          <img src="${attachedImage}" style="max-width:95%;max-height:95%;border-radius:10px;box-shadow:0 0 20px #000;">
+        </body></html>
+      `);
+    }, 1500);
+  }
+}
+
+// ========== 2. مشاركة مباشرة (Web Share API) ==========
+async function shareNative(){
+  if(!selectedRow){ alert("ابحث عن البلاغ أولاً"); return; }
+
+  const message = buildMessage();
+  const filesToShare = [];
+
+  if(attachedFile){
+    filesToShare.push(attachedFile);
+  }
+
+  // نجرب Web Share مع الملفات
+  if(navigator.canShare && navigator.canShare({files: filesToShare})){
+    try{
+      await navigator.share({
+        title: "بلاغ " + getValue(selectedRow, "رقم البلاغ"),
+        text: message,
+        files: filesToShare
+      });
+      showStatus("تمت المشاركة ✅", "ok");
+      return;
+    }catch(err){
+      // المستخدم ألغى أو فشل — نكمل للحل البديل
+    }
+  }
+
+  // إذا Web Share ما يدعم الملفات، نجرب بدون ملفات
+  if(navigator.share){
+    try{
+      await navigator.share({
+        title: "بلاغ " + getValue(selectedRow, "رقم البلاغ"),
+        text: message
+      });
+      showStatus("تم نسخ النص للمشاركة ✅", "ok");
+      return;
+    }catch(err){}
+  }
+
+  // الحل البديل: نعرض الصفحة الجاهزة
+  showPreviewPage();
+  showStatus("انسخ من الصفحة التالية والصق في واتساب", "err");
+}
+
+// ========== 3. نسخ النص ==========
+async function copyMessage(){
+  if(!selectedRow){ alert("ابحث عن البلاغ أولاً"); return; }
+  const message = buildMessage();
+
+  try{
+    await navigator.clipboard.writeText(message);
+    showStatus("تم نسخ النص ✅", "ok");
+  }catch(err){
+    // بديل للمتصفحات القديمة
+    const ta = document.createElement("textarea");
+    ta.value = message;
+    document.body.appendChild(ta);
+    ta.select();
+    document.execCommand("copy");
+    document.body.removeChild(ta);
+    showStatus("تم نسخ النص ✅", "ok");
+  }
+
+  // نعرض الصفحة الجاهزة أيضاً
+  showPreviewPage();
+}
+
+// ========== 4. تحميل الصورة ==========
+function downloadImage(){
+  if(!attachedImage){ alert("ارفق صورة أولاً"); return; }
+
+  const a = document.createElement("a");
+  a.href = attachedImage;
+  a.download = "بلاغ_" + (selectedRow ? getValue(selectedRow, "رقم البلاغ") : "صورة") + ".jpg";
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+
+  showStatus("تم تحميل الصورة ✅", "ok");
+}
+
+// ========== عرض صفحة المعاينة ==========
+function showPreviewPage(){
+  previewMsg.textContent = buildMessage();
+  if(attachedImage){
+    previewPageImg.src = attachedImage;
+    previewPageImg.style.display = "block";
+  }else{
+    previewPageImg.style.display = "none";
+  }
+  previewPage.classList.remove("hidden");
+  previewPage.scrollIntoView({behavior:"smooth"});
+}
+</script>
+
+</body>
+</html>
