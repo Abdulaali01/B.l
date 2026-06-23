@@ -7,6 +7,7 @@
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
 
+
 <style>
 *{box-sizing:border-box}
 body{font-family:Tahoma,Arial,sans-serif;background:#f4f6f8;padding:15px;margin:0}
@@ -58,7 +59,18 @@ button:active{transform:scale(.98)}
   <h2>بحث البلاغ وإرسال واتساب</h2>
 
   <label>إرفاق جدول Excel</label>
-  <input type="file" id="fileInput" accept=".xlsx,.xls">
+
+  <div style="display:flex;gap:8px;align-items:center">
+    <input type="file" id="fileInput" accept=".xlsx,.xls" style="flex:1">
+
+    <button
+      type="button"
+      class="downloadBtn"
+      onclick="exportExcelXLSX()"
+      style="width:160px;margin-top:0">
+      📊 تصدير Excel
+    </button>
+  </div>
 
   <div id="formBox" class="hidden">
 
@@ -76,8 +88,13 @@ button:active{transform:scale(.98)}
       <textarea id="noteBox" rows="4" placeholder="اكتب الملاحظة هنا"></textarea>
 
       <!-- زر إرفاق صورة -->
-      <label>إرفاق صورة</label>
-      <input type="file" id="imgInput" accept="image/*">
+      <div style="display:flex;gap:8px;align-items:end">
+      <div style="flex:1">
+        <label>إرفاق صورة</label>
+        <input type="file" id="imgInput" accept="image/*">
+      </div>
+      <button type="button" class="downloadBtn" onclick="exportExcelXLSX()" style="width:140px">📊 تصدير Excel</button>
+      </div>
       <div id="imgPreview" class="hidden">
         <img id="previewImg" src="" alt="معاينة الصورة">
         <button class="removeImgBtn" onclick="removeImage()">حذف الصورة</button>
@@ -88,6 +105,7 @@ button:active{transform:scale(.98)}
       <button class="shareBtn" onclick="shareNative()">🚀 مشاركة مباشرة (جوال)</button>
       <button class="copyBtn" onclick="copyMessage()">📋 نسخ النص</button>
       <button class="downloadBtn" onclick="downloadImage()">💾 تحميل الصورة</button>
+
 
       <div id="statusMsg" class="statusMsg"></div>
 
@@ -104,9 +122,43 @@ button:active{transform:scale(.98)}
 
 <script>
 let tableData = [];
+
+const savedExcel = localStorage.getItem("lastExcelFile");
+if(savedExcel){
+  try{
+    tableData = JSON.parse(savedExcel);
+    if(tableData.length){
+      window.addEventListener("load",()=>{
+        const fb=document.getElementById("formBox");
+        if(fb) fb.classList.remove("hidden");
+      });
+    }
+  }catch(e){}
+}
 let selectedRow = null;
 let attachedImage = null;
 let attachedFile = null;
+
+let searchedReports = JSON.parse(localStorage.getItem("searchedReports") || "[]");
+
+function saveReportToHistory(){
+  if(!selectedRow) return;
+
+  const reportNo = getValue(selectedRow,"رقم البلاغ");
+
+  if(!searchedReports.some(x => String(x["رقم البلاغ"]) === String(reportNo))){
+    searchedReports.push({
+      "رقم البلاغ": reportNo,
+      "الوصف": getValue(selectedRow,"الوصف"),
+      "الملاحظة": document.getElementById("noteBox").value || getValue(selectedRow,"الملاحظات"),
+      "رقم الجوال": getValue(selectedRow,"رقم الجوال"),
+      "تاريخ الحفظ": new Date().toLocaleString("ar-SA")
+    });
+
+    localStorage.setItem("searchedReports", JSON.stringify(searchedReports));
+  }
+}
+
 
 const fileInput = document.getElementById("fileInput");
 const formBox = document.getElementById("formBox");
@@ -134,6 +186,7 @@ fileInput.addEventListener("change", function(e){
 
     if(tableData.length === 0){ alert("الجدول فارغ"); return; }
 
+    localStorage.setItem("lastExcelFile", JSON.stringify(tableData));
     formBox.classList.remove("hidden");
     showStatus("تم تحميل الجدول بنجاح ✅", "ok");
   };
@@ -220,6 +273,7 @@ function searchReport(){
   document.getElementById("noteBox").value = getValue(selectedRow, "الملاحظات");
   resultBox.classList.remove("hidden");
   previewPage.classList.add("hidden");
+  saveReportToHistory();
 }
 
 // ========== 1. إرسال واتساب (الرابط القديم) ==========
@@ -338,6 +392,52 @@ function showPreviewPage(){
   previewPage.classList.remove("hidden");
   previewPage.scrollIntoView({behavior:"smooth"});
 }
+
+
+function exportExcelXLSX(){
+  // نجيب كل البلاغات المحفوظة
+  let data = JSON.parse(localStorage.getItem("searchedReports") || "[]");
+
+  // إذا في بلاغ حالي مختار وما هو محفوظ، نضيفه
+  if(selectedRow){
+    saveReportToHistory();
+    // نعيد القراءة بعد الحفظ
+    data = JSON.parse(localStorage.getItem("searchedReports") || "[]");
+  }
+
+  // إذا ما في أي بيانات نهائياً، نصدر ملف فارغ بعناوين الأعمدة
+  if(!data.length){
+    data = [
+      {
+        "رقم البلاغ": "",
+        "الوصف": "",
+        "الملاحظة": "",
+        "رقم الجوال": "",
+        "تاريخ الحفظ": ""
+      }
+    ];
+  }
+
+  const ws = XLSX.utils.json_to_sheet(data);
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, "البلاغات");
+
+  const wbout = XLSX.write(wb,{bookType:'xlsx',type:'array'});
+  const blob = new Blob([wbout],{
+    type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+  });
+
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  const today = new Date().toLocaleDateString("ar-SA").replace(/\//g,"-");
+  a.href = url;
+  a.download = 'البلاغات_المحفوظة_' + today + '.xlsx';
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  setTimeout(()=>URL.revokeObjectURL(url),1000);
+}
+
 </script>
 
 </body>
